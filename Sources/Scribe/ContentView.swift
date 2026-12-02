@@ -36,8 +36,25 @@ struct ContentView: View {
                     if #available(macOS 26, *) {
                         ToolbarItem(id: "folder-title", placement: .navigation) { folderTitle }
                             .sharedBackgroundVisibility(.hidden)
+                        ToolbarSpacer(.flexible, placement: .navigation)
                     } else {
                         ToolbarItem(id: "folder-title", placement: .navigation) { folderTitle }
+                        ToolbarItem(id: "folder-title-spacer", placement: .navigation) { Spacer() }
+                    }
+                    // Keep library actions in this column even when the detail toolbar is empty.
+                    ToolbarItem(id: "import-media", placement: .navigation) {
+                        Button(L10n.text("Import Audio or Video"), systemImage: "square.and.arrow.down") { model.importMedia() }
+                            .labelStyle(.iconOnly)
+                            .help(L10n.text("Import Audio or Video"))
+                            .disabled(model.isBusy || model.isDemo)
+                    }
+                    ToolbarItem(id: "new-recording", placement: .navigation) {
+                        Button { model.showNewRecording = true } label: {
+                            Image(nsImage: ScribeAssets.feather)
+                        }
+                        .accessibilityLabel(L10n.text("Start Recording"))
+                        .help(L10n.text("Start Recording (⌘N)"))
+                        .disabled(model.isBusy || model.isDemo)
                     }
                 }
         } detail: {
@@ -117,7 +134,6 @@ struct ContentView: View {
         .scrollContentBackground(.hidden)
         .background(Color(nsColor: .textBackgroundColor))
         .background(RecordingListSelectionAppearance())
-        .background(WindowToolbarTrailingHost(content: libraryActions))
         .overlay {
             if !model.search.isEmpty && model.filteredRecordings.isEmpty {
                 ContentUnavailableView.search(text: model.search)
@@ -156,41 +172,6 @@ struct ContentView: View {
         }
         .frame(minWidth: 0, maxWidth: 180, alignment: .leading)
         .help(model.selectedFolderTitle)
-    }
-
-    private var libraryActions: some View {
-        HStack(spacing: 0) {
-            Button {
-                model.importMedia()
-            } label: {
-                Image(systemName: "square.and.arrow.down")
-                    .frame(width: 30, height: 28)
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.plain)
-            .contentShape(Rectangle())
-            .help(L10n.text("Import Audio or Video"))
-            .accessibilityLabel(L10n.text("Import Audio or Video"))
-            .disabled(model.isBusy || model.isDemo)
-
-            Divider().frame(height: 20)
-
-            Button { model.showNewRecording = true } label: {
-                Image(nsImage: ScribeAssets.feather)
-                    .frame(width: 30, height: 28)
-            }
-            .buttonStyle(.plain)
-            .contentShape(Rectangle())
-            .accessibilityLabel(L10n.text("Start Recording"))
-            .help(L10n.text("Start Recording (⌘N)"))
-            .disabled(model.isBusy || model.isDemo)
-        }
-        .padding(.horizontal, 6).padding(.vertical, 4)
-        .background(.regularMaterial, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
     }
 
     private var groups: [RecordingGroup] {
