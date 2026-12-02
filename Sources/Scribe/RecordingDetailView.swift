@@ -144,25 +144,27 @@ struct RecordingDetailView: View {
     }
 
     private var notesEditor: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            documentHeading
-            NativeTextViewWrapper(
-                text: $notes,
-                configuration: notesController.configuration,
-                fontName: NSFont.systemFont(ofSize: model.transcriptTextSize).fontName,
-                fontSize: model.transcriptTextSize,
-                documentId: "recording-notes-\(recording.id)",
-                parkingKey: "scribe-recording-notes",
-                placeholder: notesController.placeholder(
-                    L10n.text("Add notes…"),
-                    fontSize: model.transcriptTextSize
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                documentHeading
+                NativeTextViewWrapper(
+                    text: $notes,
+                    configuration: notesController.configuration,
+                    fontName: NSFont.systemFont(ofSize: model.transcriptTextSize).fontName,
+                    fontSize: model.transcriptTextSize,
+                    documentId: "recording-notes-\(recording.id)",
+                    parkingKey: "scribe-recording-notes",
+                    placeholder: notesController.placeholder(
+                        L10n.text("Add notes…"),
+                        fontSize: model.transcriptTextSize
+                    )
                 )
-            )
-            .accessibilityLabel(L10n.text("Notes"))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .accessibilityLabel(L10n.text("Notes"))
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .padding(32)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func scheduleNotesSave() {
