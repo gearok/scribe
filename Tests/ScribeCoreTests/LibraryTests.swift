@@ -2,6 +2,21 @@ import XCTest
 @testable import ScribeCore
 
 final class LibraryTests: XCTestCase {
+    func testRecordingNotesPersistAndOldPayloadsDecodeWithoutNotes() throws {
+        let (db, directory) = try makeDatabase()
+        var recording = Recording(title: "Meeting", status: .ready)
+        try db.save(recording)
+
+        let oldPayload = try JSONEncoder().encode(recording)
+        XCTAssertNil(try JSONDecoder().decode(Recording.self, from: oldPayload).notes)
+
+        recording.notes = "## Decisions\n\n- Ship the first version"
+        try db.save(recording)
+        let reopened = try LibraryDatabase(url: directory.appendingPathComponent("library.sqlite"))
+        XCTAssertEqual(try reopened.recordings().first?.notes, recording.notes)
+        XCTAssertNil(try reopened.recordings().first?.notesRTF)
+    }
+
     func testDelayedParagraphEditDoesNotRestoreAReplacedTranscript() throws {
         let (db, _) = try makeDatabase()
         let recording = Recording(title: "Meeting", status: .ready)

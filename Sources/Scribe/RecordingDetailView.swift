@@ -1,19 +1,36 @@
 import SwiftUI
 import ScribeCore
+import MarkdownEngine
+
+private enum RecordingDetailTab: String, CaseIterable {
+    case transcript, notes
+}
 
 struct RecordingDetailView: View {
     @EnvironmentObject private var model: AppModel
     let recording: Recording
     @State private var title = ""
+    @State private var notes = ""
+    @StateObject private var notesController = MarkdownNotesEditorController()
+    @State private var selectedTab: RecordingDetailTab = .transcript
+    @State private var notesSaveTask: Task<Void, Never>?
     @FocusState private var titleFocused: Bool
     @State private var confirmRetranscription = false
 
     var body: some View {
         Group {
             if recording.status == .recording { RecordingInProgressView(recording: recording, activity: model.recordingActivity) }
-            else if recording.status == .processing { processing }
-            else if !model.segments.isEmpty { transcript }
-            else { unprocessed }
+            else {
+                VStack(spacing: 0) {
+                    detailTabs
+                    Group {
+                        if selectedTab == .notes { notesEditor }
+                        else if recording.status == .processing { processing }
+                        else if !model.segments.isEmpty { transcript }
+                        else { unprocessed }
+                    }
+                }
+            }
         }
         .background(Color(nsColor: .textBackgroundColor))
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -63,9 +80,21 @@ struct RecordingDetailView: View {
                     .disabled(model.segments.isEmpty)
             }
         }
-        .onAppear { title = recording.title }
+        .onAppear {
+            title = recording.title
+            notes = recording.notes ?? ""
+        }
         .onChange(of: titleFocused) { _, focused in if !focused { model.renameRecording(recording, title: title) } }
         .onChange(of: recording.title) { _, value in if !titleFocused { title = value } }
+        .onChange(of: recording.notes) { _, value in
+            let saved = value ?? ""
+            if notes != saved { notes = saved }
+        }
+        .onChange(of: notes) { _, _ in scheduleNotesSave() }
+        .onChange(of: selectedTab) { previous, _ in
+            if previous == .notes { saveNotesNow() }
+        }
+        .onDisappear { saveNotesNow() }
         .confirmationDialog(L10n.text("Transcribe this recording again?"), isPresented: $confirmRetranscription) {
             Button(L10n.text("Replace Transcript")) { model.process(recording) }
             Button(L10n.text("Cancel"), role: .cancel) {}
@@ -74,20 +103,85 @@ struct RecordingDetailView: View {
         }
     }
 
-    private var documentHeading: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(recording.createdAt, format: .dateTime.day().month(.wide).year().hour().minute())
-                .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-            TextField(L10n.text("Meeting Title"), text: $title)
-                .textFieldStyle(.plain).font(.largeTitle.bold()).focused($titleFocused)
-                .onSubmit { model.renameRecording(recording, title: title); titleFocused = false }
-                .accessibilityLabel(L10n.text("Meeting title"))
+    private var detailTabs: some View {
+        HStack(spacing: 24) {
+            ForEach(RecordingDetailTab.allCases, id: \.self) { tab in
+                Button {
+                    selectedTab = tab
+                } label: {
+                    VStack(spacing: 6) {
+                        Text(L10n.text(tab == .transcript ? "Transcript" : "Notes"))
+                            .font(.headline)
+                            .foregroundStyle(selectedTab == tab ? .primary : .secondary)
+                        Rectangle()
+                            .fill(selectedTab == tab ? Color.accentColor : .clear)
+                            .frame(height: 2)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
+            }
+            Spacer()
         }
+        .padding(.leading, 32).padding(.trailing, 24).padding(.top, 12)
+        .overlay(alignment: .bottom) { Divider() }
+        .background(Color(nsColor: .textBackgroundColor))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L10n.text("Recording View"))
+    }
+
+    private var documentHeading: some View {
+        TextField(L10n.text("Meeting Title"), text: $title)
+            .textFieldStyle(.plain).font(.largeTitle.bold()).focused($titleFocused)
+            .onSubmit { model.renameRecording(recording, title: title); titleFocused = false }
+            .accessibilityLabel(L10n.text("Meeting title"))
     }
 
     private var transcript: some View {
         PlaybackTranscriptView(player: model.playback, segments: model.filteredSegments,
                                search: model.transcriptSearch, heading: documentHeading)
+    }
+
+    private var notesEditor: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            documentHeading
+            VStack(alignment: .leading, spacing: 8) {
+                MarkdownNotesFormattingBar(controller: notesController)
+                NativeTextViewWrapper(
+                    text: $notes,
+                    configuration: notesController.configuration,
+                    fontName: NSFont.systemFont(ofSize: model.transcriptTextSize).fontName,
+                    fontSize: model.transcriptTextSize,
+                    documentId: "recording-notes-\(recording.id)",
+                    parkingKey: "scribe-recording-notes",
+                    placeholder: notesController.placeholder(
+                        L10n.text("Add notes…"),
+                        fontSize: model.transcriptTextSize
+                    )
+                )
+                .accessibilityLabel(L10n.text("Notes"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func scheduleNotesSave() {
+        notesSaveTask?.cancel()
+        let value = notes
+        notesSaveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            model.saveNotes(recording, notes: value)
+        }
+    }
+
+    private func saveNotesNow() {
+        notesSaveTask?.cancel()
+        notesSaveTask = nil
+        model.saveNotes(recording, notes: notes)
     }
 
     private var processing: some View {

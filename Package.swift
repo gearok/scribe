@@ -10,6 +10,7 @@ let package = Package(
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", exact: "1.1.1"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4", traits: ["Diarizer"]),
         .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.0"),
+        .package(url: "https://github.com/nodes-app/swift-markdown-engine.git", exact: "0.16.0"),
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
     ],
     targets: [
@@ -18,6 +19,7 @@ let package = Package(
             "ScribeCore",
             .product(name: "WhisperKit", package: "argmax-oss-swift"),
             .product(name: "FluidAudio", package: "FluidAudio"),
+            .product(name: "MarkdownEngine", package: "swift-markdown-engine"),
             .product(name: "Sparkle", package: "Sparkle"),
         ], resources: [.process("Resources")]),
         .testTarget(name: "ScribeCoreTests", dependencies: ["ScribeCore"]),
