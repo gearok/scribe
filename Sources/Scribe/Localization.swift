@@ -56,6 +56,34 @@ enum L10n {
     }
 }
 
+// Presentation copy belongs to the app layer; ScribeCore remains UI-agnostic.
+extension FolderColor {
+    var label: String { rawValue.capitalized }
+}
+
+extension RecordingStatus {
+    var label: String {
+        switch self {
+        case .recording: return "Recording"
+        case .captured: return "Ready to transcribe"
+        case .processing: return "Processing"
+        case .ready: return "Ready"
+        case .failed: return "Needs attention"
+        case .interrupted: return "Recording interrupted"
+        }
+    }
+}
+
+extension MeetingLanguage {
+    var label: String {
+        switch self {
+        case .russian: return "Russian"
+        case .english: return "English"
+        case .automatic: return "Russian + English (auto)"
+        }
+    }
+}
+
 extension Speaker {
     var displayName: String { displayName(in: L10n.language) }
 

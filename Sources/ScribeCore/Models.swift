@@ -2,7 +2,6 @@ import Foundation
 
 public enum FolderColor: String, Codable, CaseIterable, Sendable {
     case red, orange, yellow, green, blue, purple, pink, gray
-    public var label: String { rawValue.capitalized }
 }
 
 /// Folders are deliberately flat: recordings can belong to one folder, and folders have no parent.
@@ -18,27 +17,10 @@ public struct RecordingFolder: Identifiable, Codable, Equatable, Sendable {
 
 public enum RecordingStatus: String, Codable, Sendable {
     case recording, captured, processing, ready, failed, interrupted
-    public var label: String {
-        switch self {
-        case .recording: return "Recording"
-        case .captured: return "Ready to transcribe"
-        case .processing: return "Processing"
-        case .ready: return "Ready"
-        case .failed: return "Needs attention"
-        case .interrupted: return "Recording interrupted"
-        }
-    }
 }
 
 public enum MeetingLanguage: String, Codable, CaseIterable, Sendable {
     case russian = "ru", english = "en", automatic = "auto"
-    public var label: String {
-        switch self {
-        case .russian: return "Russian"
-        case .english: return "English"
-        case .automatic: return "Russian + English (auto)"
-        }
-    }
 }
 
 public struct Recording: Identifiable, Codable, Equatable, Sendable {
@@ -52,14 +34,20 @@ public struct Recording: Identifiable, Codable, Equatable, Sendable {
     public var hasMicrophone: Bool
     public var hasSystemAudio: Bool
     public var errorMessage: String?
+    /// Free-form meeting notes stored as Markdown. Optional so recordings created by older versions decode unchanged.
+    public var notes: String?
+    /// Legacy rich-text payload retained only so recordings written by pre-Markdown builds still decode.
+    /// It is cleared the next time the note is saved.
+    public var notesRTF: Data?
 
     public init(id: String = UUID().uuidString, title: String, createdAt: Date = Date(), duration: Double = 0,
                 status: RecordingStatus = .captured, language: MeetingLanguage = .russian,
                 sourceName: String = "All system audio", hasMicrophone: Bool = true, hasSystemAudio: Bool = true,
-                errorMessage: String? = nil) {
+                errorMessage: String? = nil, notes: String? = nil, notesRTF: Data? = nil) {
         self.id = id; self.title = title; self.createdAt = createdAt; self.duration = duration
         self.status = status; self.language = language; self.sourceName = sourceName
         self.hasMicrophone = hasMicrophone; self.hasSystemAudio = hasSystemAudio; self.errorMessage = errorMessage
+        self.notes = notes; self.notesRTF = notesRTF
     }
 }
 

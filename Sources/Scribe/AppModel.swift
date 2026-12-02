@@ -3,7 +3,6 @@ import AVFoundation
 import Combine
 import ScribeCore
 import UniformTypeIdentifiers
-import IOKit.pwr_mgt
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -58,8 +57,10 @@ final class AppModel: ObservableObject {
     let rootDirectory: URL
     let isDemo: Bool
     private let database: LibraryDatabase?
+    private let databaseFailureMessage: String?
     private let transcription: TranscriptionService
     private let capture = AudioCaptureService()
+    private let idleSleepPreventer = IdleSleepPreventer()
     private var processingTask: Task<Void, Never>?
     private var compressionTask: Task<Void, Never>?
     private var importTask: Task<Void, Never>?
@@ -67,7 +68,6 @@ final class AppModel: ObservableObject {
     private var timer: Timer?
     private var startedAt: TimeInterval?
     private var isShuttingDown = false
-    private var powerAssertion: IOPMAssertionID = 0
 
     var selectedRecording: Recording? { recordings.first { $0.id == selectedID } }
     var isBusy: Bool { recordingID != nil || processingID != nil || compressionID != nil || isStarting || isImporting }
@@ -99,14 +99,21 @@ final class AppModel: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
             database = try LibraryDatabase(url: rootDirectory.appendingPathComponent("library.sqlite"))
+            databaseFailureMessage = nil
         } catch {
             database = nil
-            errorMessage = L10n.format("The recording library could not be opened: %@", error.localizedDescription)
+            let message = L10n.format("The recording library could not be opened: %@", error.localizedDescription)
+            databaseFailureMessage = message
+            errorMessage = message
         }
         do {
-            if isDemo, let database { try DemoLibrary.seed(in: database) }
             if let database {
-                for var recording in try database.recordings() where recording.status == .recording || recording.status == .processing {
+                if isDemo { try DemoLibrary.seed(in: database) }
+                let savedRecordings = try database.recordings()
+                try RecordingStorage.reconcilePendingDeletions(
+                    liveRecordingIDs: Set(savedRecordings.map(\.id)), in: rootDirectory
+                )
+                for var recording in savedRecordings where recording.status == .recording || recording.status == .processing {
                     recording.status = recording.status == .recording ? .interrupted : .captured
                     recording.errorMessage = "Scribe closed before this finished. Your saved audio is available to process again."
                     if let file = try? AVAudioFile(forReading: RecordingStorage.audioURL(for: recording.hasSystemAudio ? .system : .microphone, in: directory(for: recording))) {
@@ -114,10 +121,10 @@ final class AppModel: ObservableObject {
                     }
                     try database.save(recording)
                 }
+                try reload()
+                selectedID = recordings.first?.id
+                select(selectedID)
             }
-            try reload()
-            selectedID = recordings.first?.id
-            select(selectedID)
         } catch { errorMessage = error.localizedDescription }
         Task { await refreshModelAvailability() }
     }
@@ -138,12 +145,21 @@ final class AppModel: ObservableObject {
 
     deinit { timer?.invalidate() }
 
+    private func databaseOrReportFailure() -> LibraryDatabase? {
+        guard let database else {
+            errorMessage = databaseFailureMessage ?? L10n.text("The recording library is unavailable.")
+            return nil
+        }
+        return database
+    }
+
     func directory(for recording: Recording) -> URL {
         rootDirectory.appendingPathComponent("Recordings").appendingPathComponent(recording.id)
     }
     func speaker(for id: String) -> Speaker? { speakers.first { $0.id == id } }
     func reload(refreshAudioStorage: Bool = true) throws {
-        recordings = try database?.recordings() ?? []
+        guard let database else { throw ScribeError.message(databaseFailureMessage ?? "The recording library is unavailable.") }
+        recordings = try database.recordings()
         // Most library changes do not touch audio. Retain cached sizes on those paths.
         recordingByteCounts = Dictionary(uniqueKeysWithValues: recordings.map {
             ($0.id, !refreshAudioStorage ? recordingByteCounts[$0.id] ?? RecordingStorage.audioByteCount(in: directory(for: $0))
@@ -155,8 +171,8 @@ final class AppModel: ObservableObject {
             let existingIDs = Set(recordings.map(\.id))
             uncompressedRecordingIDs.formIntersection(existingIDs)
         }
-        folders = try database?.folders() ?? []
-        folderAssignments = try database?.folderAssignments() ?? [:]
+        folders = try database.folders()
+        folderAssignments = try database.folderAssignments()
     }
 
     private func refreshRecordingStorage(for recording: Recording) {
@@ -188,7 +204,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func createFolder(name: String, color: FolderColor = .gray) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let database else { return false }
+        guard !name.isEmpty, let database = databaseOrReportFailure() else { return false }
         do {
             let folder = RecordingFolder(name: name, color: color)
             try database.saveFolder(folder)
@@ -200,7 +216,7 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func moveRecordings(_ ids: [String], toFolder folderID: String?) -> Bool {
-        guard !ids.isEmpty, let database,
+        guard !ids.isEmpty, let database = databaseOrReportFailure(),
               folderID == nil || folders.contains(where: { $0.id == folderID }),
               ids.allSatisfy({ id in recordings.contains { $0.id == id } }) else { return false }
         do {
@@ -232,7 +248,7 @@ final class AppModel: ObservableObject {
     }
 
     func startRecording(title: String, source: CaptureSource, language: MeetingLanguage) {
-        guard !isBusy, !isDemo, let database else { return }
+        guard !isBusy, !isDemo, let database = databaseOrReportFailure() else { return }
         let destinationFolderID = selectedFolderID
         isStarting = true; playback.pause()
         Task { [self] in
@@ -255,7 +271,7 @@ final class AppModel: ObservableObject {
                 }
                 recordingID = recording.id; startedAt = ProcessInfo.processInfo.systemUptime; recordingActivity.reset()
                 startRecordingTimer()
-                preventSleep()
+                idleSleepPreventer.acquire()
                 try reload(refreshAudioStorage: false); refreshRecordingStorage(for: recording)
                 selectFolder(destinationFolderID); select(recording.id); showNewRecording = false
             } catch {
@@ -269,19 +285,20 @@ final class AppModel: ObservableObject {
     }
 
     func stopRecording() {
-        guard let id = recordingID, var recording = recordings.first(where: { $0.id == id }) else { return }
+        guard let id = recordingID, var recording = recordings.first(where: { $0.id == id }),
+              let database = databaseOrReportFailure() else { return }
         do {
             recording.duration = try capture.stop()
             recording.status = .captured
             recording.errorMessage = nil
-            try database?.save(recording)
+            try database.save(recording)
         } catch {
             recording.status = .failed; recording.duration = recordingActivity.elapsed; recording.errorMessage = error.localizedDescription
-            try? database?.save(recording); errorMessage = error.localizedDescription
+            try? database.save(recording); errorMessage = error.localizedDescription
         }
         timer?.invalidate(); timer = nil
         recordingID = nil; startedAt = nil; recordingActivity.reset()
-        allowSleep()
+        idleSleepPreventer.release()
         updateCachedRecording(recording); refreshRecordingStorage(for: recording); select(id)
         if recording.status == .captured {
             if modelsReady { process(recording) }
@@ -293,11 +310,11 @@ final class AppModel: ObservableObject {
         guard !isBusy, !isDemo, uncompressedRecordingIDs.contains(recording.id),
               recording.status != .recording && recording.status != .processing else { return }
         compressionID = recording.id
-        preventSleep()
+        idleSleepPreventer.acquire()
         compressionTask = Task { [self] in
             await compressAudioFiles(for: recording)
             compressionID = nil; compressionTask = nil
-            allowSleep()
+            idleSleepPreventer.release()
         }
     }
 
@@ -331,13 +348,13 @@ final class AppModel: ObservableObject {
     }
 
     func process(_ recording: Recording) {
-        guard !isBusy, !isPreparingModels, !isDemo, let database else { return }
+        guard !isBusy, !isPreparingModels, !isDemo, let database = databaseOrReportFailure() else { return }
         guard let recording = recordings.first(where: { $0.id == recording.id }) else { return }
         guard modelsReady else { showSettings = true; return }
         processingID = recording.id; processingStep = "Preparing your recording"; processingProgress = nil
         var pending = recording; pending.status = .processing; pending.errorMessage = nil
         do { try database.save(pending); updateCachedRecording(pending) } catch { processingID = nil; errorMessage = error.localizedDescription; return }
-        preventSleep()
+        idleSleepPreventer.acquire()
         let directory = directory(for: recording)
         processingTask = Task { [self] in
             var transcriptSaved = false
@@ -365,7 +382,7 @@ final class AppModel: ObservableObject {
                 processingStep = "Compressing audio…"; processingProgress = nil
                 await compressAudioFiles(for: recording)
             }
-            processingID = nil; processingTask = nil; allowSleep()
+            processingID = nil; processingTask = nil; idleSleepPreventer.release()
         }
     }
 
@@ -395,30 +412,43 @@ final class AppModel: ObservableObject {
 
     func renameRecording(_ recording: Recording, title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
+        guard !title.isEmpty, let database = databaseOrReportFailure() else { return }
         guard var changed = recordings.first(where: { $0.id == recording.id }) else { return }
         changed.title = title
-        do { try database?.save(changed); updateCachedRecording(changed) } catch { errorMessage = error.localizedDescription }
+        do { try database.save(changed); updateCachedRecording(changed) } catch { errorMessage = error.localizedDescription }
     }
 
     func changeLanguage(_ recording: Recording, to language: MeetingLanguage) {
-        guard var changed = recordings.first(where: { $0.id == recording.id }) else { return }
+        guard let database = databaseOrReportFailure(),
+              var changed = recordings.first(where: { $0.id == recording.id }) else { return }
         changed.language = language
-        do { try database?.save(changed); updateCachedRecording(changed) } catch { errorMessage = error.localizedDescription }
+        do { try database.save(changed); updateCachedRecording(changed) } catch { errorMessage = error.localizedDescription }
+    }
+
+    func saveNotes(_ recording: Recording, notes: String) {
+        guard let database = databaseOrReportFailure(),
+              var changed = recordings.first(where: { $0.id == recording.id }),
+              (changed.notes ?? "") != notes else { return }
+        changed.notes = notes.isEmpty ? nil : notes
+        // Markdown is the canonical notes format. Clear the legacy RTF payload
+        // the first time a note is saved with the Markdown editor.
+        changed.notesRTF = nil
+        do { try database.save(changed); updateCachedRecording(changed) } catch { errorMessage = error.localizedDescription }
     }
 
     func renameSpeaker(_ speaker: Speaker, name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        guard !name.isEmpty, let database = databaseOrReportFailure() else { return }
         var changed = speaker; changed.name = name; changed.isNameCustomized = true
         do {
-            try database?.saveSpeaker(changed)
+            try database.saveSpeaker(changed)
             if let index = speakers.firstIndex(where: { $0.id == speaker.id }) { speakers[index] = changed }
         } catch { errorMessage = error.localizedDescription }
     }
 
     func mergeSpeaker(_ source: Speaker, into destination: Speaker) {
-        do { try database?.mergeSpeaker(source, into: destination); select(selectedID) } catch { errorMessage = error.localizedDescription }
+        guard let database = databaseOrReportFailure() else { return }
+        do { try database.mergeSpeaker(source, into: destination); select(selectedID) } catch { errorMessage = error.localizedDescription }
     }
 
     func reassign(_ segment: TranscriptSegment, to speaker: Speaker) {
@@ -432,19 +462,26 @@ final class AppModel: ObservableObject {
         saveSegment(changed)
     }
     private func saveSegment(_ segment: TranscriptSegment) {
+        guard let database = databaseOrReportFailure() else { return }
         do {
-            guard try database?.saveSegment(segment) == true else { return }
+            guard try database.saveSegment(segment) else { return }
             if let index = segments.firstIndex(where: { $0.id == segment.id }) { segments[index] = segment }
         } catch { errorMessage = error.localizedDescription }
     }
 
     func delete(_ recording: Recording) {
-        guard recording.id != recordingID, recording.id != processingID, recording.id != compressionID else { return }
+        guard recording.id != recordingID, recording.id != processingID, recording.id != compressionID,
+              let database = databaseOrReportFailure() else { return }
         do {
-            // Remove the library entry only after its audio has been successfully removed.
             let folder = directory(for: recording)
-            if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
-            try database?.delete(recordingID: recording.id)
+            let stagedAudio = try RecordingStorage.stageForDeletion(folder, in: rootDirectory)
+            do {
+                try database.delete(recordingID: recording.id)
+            } catch {
+                try RecordingStorage.restoreAfterFailedDeletion(stagedAudio, to: folder)
+                throw error
+            }
+            RecordingStorage.discardStagedDeletion(stagedAudio)
             try reload(refreshAudioStorage: false); if selectedID == recording.id { select(filteredRecordings.first?.id) }
         } catch { errorMessage = error.localizedDescription }
     }
@@ -461,10 +498,10 @@ final class AppModel: ObservableObject {
 
     /// Keep native file selection separate from the cancellable import operation.
     func importMedia(from source: URL) {
-        guard !isBusy, !isDemo, !isShuttingDown, let database else { return }
+        guard !isBusy, !isDemo, !isShuttingDown, let database = databaseOrReportFailure() else { return }
         let destinationFolderID = selectedFolderID
         isImporting = true
-        preventSleep()
+        idleSleepPreventer.acquire()
         let recording = Recording(title: source.deletingPathExtension().lastPathComponent, language: defaultLanguage,
                                   sourceName: "Imported media", hasMicrophone: false, hasSystemAudio: true)
         let folder = directory(for: recording)
@@ -495,7 +532,7 @@ final class AppModel: ObservableObject {
             } catch { errorMessage = error.localizedDescription }
             if !saved { try? FileManager.default.removeItem(at: folder) }
             else if result == nil { try? reload() }
-            isImporting = false; importTask = nil; allowSleep()
+            isImporting = false; importTask = nil; idleSleepPreventer.release()
             if let result, !isShuttingDown {
                 if modelsReady { process(result) }
                 else { compressRecording(result) }
@@ -542,19 +579,14 @@ final class AppModel: ObservableObject {
         if let id = recordingID, var recording = recordings.first(where: { $0.id == id }) {
             do {
                 recording.duration = try capture.stop(); recording.status = .captured
-                try database?.save(recording)
+                try databaseOrReportFailure()?.save(recording)
             } catch {
                 recording.duration = recordingActivity.elapsed; recording.status = .interrupted; recording.errorMessage = error.localizedDescription
-                try? database?.save(recording)
+                try? databaseOrReportFailure()?.save(recording)
             }
             timer?.invalidate(); timer = nil
             recordingID = nil; startedAt = nil
         }
-        processingTask?.cancel(); compressionTask?.cancel(); importTask?.cancel(); modelsTask?.cancel(); allowSleep()
+        processingTask?.cancel(); compressionTask?.cancel(); importTask?.cancel(); modelsTask?.cancel(); idleSleepPreventer.release()
     }
-    private func preventSleep() {
-        guard powerAssertion == 0 else { return }
-        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Scribe is recording or processing a meeting" as CFString, &powerAssertion)
-    }
-    private func allowSleep() { if powerAssertion != 0 { IOPMAssertionRelease(powerAssertion); powerAssertion = 0 } }
 }

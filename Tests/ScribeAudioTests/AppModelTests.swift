@@ -41,6 +41,24 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.recordings.contains { $0.id == recording.id })
     }
 
+    func testNotesSaveWithoutChangingTranscriptAndPersistAfterReopening() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("scribe-notes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = AppModel(isDemo: true, dataDirectory: root)
+        let recording = try XCTUnwrap(model.selectedRecording)
+        let transcript = model.segments
+
+        model.saveNotes(recording, notes: "## Follow-up\n\n- Contact the design team")
+
+        XCTAssertEqual(model.selectedRecording?.notes, "## Follow-up\n\n- Contact the design team")
+        XCTAssertNil(model.selectedRecording?.notesRTF)
+        XCTAssertEqual(model.segments, transcript)
+        let reopened = AppModel(isDemo: false, dataDirectory: root)
+        XCTAssertEqual(reopened.recordings.first(where: { $0.id == recording.id })?.notes,
+                       "## Follow-up\n\n- Contact the design team")
+        XCTAssertNil(reopened.recordings.first(where: { $0.id == recording.id })?.notesRTF)
+    }
+
     func testTranscriptSearchUsesLocalizedSpeakerDisplayNames() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("scribe-speaker-search-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -202,5 +220,54 @@ final class AppModelTests: XCTestCase {
         let edited = try XCTUnwrap(reopened.segments.first { $0.id == segment.id })
         XCTAssertEqual(edited.text, "Исправленный текст")
         XCTAssertNil(edited.words)
+    }
+
+    func testUnavailableLibraryReportsEveryPersistenceAttempt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("scribe-unavailable-library-\(UUID().uuidString)")
+        try Data("not a directory".utf8).write(to: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let model = AppModel(isDemo: false, dataDirectory: root)
+        XCTAssertNotNil(model.errorMessage)
+        model.errorMessage = nil
+
+        XCTAssertFalse(model.createFolder(name: "Cannot persist"))
+        XCTAssertNotNil(model.errorMessage, "A dismissed database error must not turn later writes into silent no-ops.")
+        XCTAssertThrowsError(try model.reload())
+    }
+
+    func testStagedRecordingDeletionCanBeRolledBack() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("scribe-staged-deletion-\(UUID().uuidString)")
+        let recordingDirectory = root.appendingPathComponent("Recordings/meeting", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordingDirectory, withIntermediateDirectories: true)
+        try Data(repeating: 7, count: 32).write(to: recordingDirectory.appendingPathComponent("system.caf"))
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let staged = try XCTUnwrap(RecordingStorage.stageForDeletion(recordingDirectory, in: root))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recordingDirectory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.appendingPathComponent("system.caf").path))
+
+        try RecordingStorage.restoreAfterFailedDeletion(staged, to: recordingDirectory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recordingDirectory.appendingPathComponent("system.caf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+    }
+
+    func testInterruptedDeletionsReconcileAgainstTheDatabaseSnapshot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("scribe-deletion-recovery-\(UUID().uuidString)")
+        let liveDirectory = root.appendingPathComponent("Recordings/live", isDirectory: true)
+        let deletedDirectory = root.appendingPathComponent("Recordings/deleted", isDirectory: true)
+        try FileManager.default.createDirectory(at: liveDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: deletedDirectory, withIntermediateDirectories: true)
+        try Data([1]).write(to: liveDirectory.appendingPathComponent("system.caf"))
+        try Data([2]).write(to: deletedDirectory.appendingPathComponent("system.caf"))
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        _ = try RecordingStorage.stageForDeletion(liveDirectory, in: root)
+        _ = try RecordingStorage.stageForDeletion(deletedDirectory, in: root)
+        try RecordingStorage.reconcilePendingDeletions(liveRecordingIDs: ["live"], in: root)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: liveDirectory.appendingPathComponent("system.caf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: deletedDirectory.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Pending Deletions").path))
     }
 }
