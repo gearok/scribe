@@ -5,6 +5,51 @@ import ScribeCore
 
 @MainActor
 final class PlaybackTests: XCTestCase {
+    func testSpeakerPreviewTogglesPausesSwitchesSpeakersAndFinishes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scribe-speaker-preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32_000)!
+        buffer.frameLength = buffer.frameCapacity
+        buffer.floatChannelData![0].initialize(repeating: 0, count: Int(buffer.frameLength))
+        let file = try AVAudioFile(forWriting: directory.appendingPathComponent("system.caf"), settings: format.settings)
+        try file.write(from: buffer)
+        file.close()
+        let recording = Recording(title: "Preview fixture", duration: 2, hasMicrophone: false)
+        let first = TranscriptSegment(recordingID: recording.id, speakerID: "first", start: 0.1, end: 0.8, text: "First", track: .system)
+        let second = TranscriptSegment(recordingID: recording.id, speakerID: "second", start: 1, end: 1.25, text: "Second", track: .system)
+        let player = PlaybackController()
+        defer { player.pause() }
+        try player.load(recording, directory: directory)
+        player.toggleSpeakerPreview(first)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.previewSpeakerID, "first")
+        player.toggleSpeakerPreview(first)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.previewSpeakerID, "first")
+        player.toggleSpeakerPreview(first)
+        XCTAssertTrue(player.isPlaying)
+        player.toggleSpeakerPreview(second)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.previewSpeakerID, "second")
+        XCTAssertEqual(player.position, 1, accuracy: 0.01)
+        for _ in 0..<150 where player.previewSpeakerID != nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.previewSpeakerID)
+        XCTAssertEqual(player.position, second.end, accuracy: 0.01)
+        player.toggleSpeakerPreview(first)
+        player.stopSpeakerPreview()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.previewSpeakerID)
+        player.playSegment(first)
+        player.stopSpeakerPreview() // Closing the sheet must not stop unrelated playback.
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertNil(player.previewSpeakerID)
+    }
+
     func testFailedSecondTrackDoesNotLeavePartialPlaybackLoaded() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scribe-playback-failure-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

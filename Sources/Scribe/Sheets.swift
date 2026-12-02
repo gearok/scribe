@@ -197,6 +197,7 @@ struct SpeakersSheet: View {
             }.padding()
         }
         .frame(width: 580, height: 390)
+        .onDisappear { model.playback.stopSpeakerPreview() }
         .modifier(SheetErrorAlert(model: model))
         .alert(L10n.text("Merge these speakers?"), isPresented: Binding(get: { mergeSource != nil }, set: {
             if !$0 { mergeSource = nil; mergeDestination = nil }
@@ -237,13 +238,8 @@ private struct SpeakerEditorRow: View {
             TextField(L10n.text("Speaker Name"), text: $name).textFieldStyle(.roundedBorder)
                 .focused($focused).onSubmit { save(); focused = false }
                 .accessibilityLabel(L10n.format("Name for %@", speaker.displayName))
-            Button(L10n.text("Listen"), systemImage: "play.circle") {
-                if let segment = model.segments.first(where: { $0.speakerID == speaker.id }) {
-                    model.playback.playSegment(segment)
-                }
-            }
-            .labelStyle(.iconOnly)
-            .disabled(!model.playback.hasAudio).help(L10n.text("Listen to this speaker"))
+            SpeakerPreviewButton(player: model.playback, speakerID: speaker.id,
+                                 segment: model.segments.first(where: { $0.speakerID == speaker.id }))
             Menu(L10n.text("Merge Speaker"), systemImage: "ellipsis") {
                 ForEach(model.speakers.filter { $0.id != speaker.id }) { destination in
                     Button(L10n.format("Merge into %@", destination.displayName)) { save(); onMerge(destination) }
@@ -261,4 +257,26 @@ private struct SpeakerEditorRow: View {
     }
 
     private func save() { if name != speaker.displayName { model.renameSpeaker(speaker, name: name) } }
+}
+
+private struct SpeakerPreviewButton: View {
+    @ObservedObject var player: PlaybackController
+    let speakerID: String
+    let segment: TranscriptSegment?
+
+    private var isPlaying: Bool { player.isPlaying && player.previewSpeakerID == speakerID }
+
+    var body: some View {
+        Button {
+            if let segment { player.toggleSpeakerPreview(segment) }
+        } label: {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!player.hasAudio || segment == nil)
+        .help(L10n.text(isPlaying ? "Pause" : "Listen to this speaker"))
+        .accessibilityLabel(L10n.text(isPlaying ? "Pause" : "Listen to this speaker"))
+    }
 }
