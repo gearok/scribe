@@ -160,6 +160,13 @@
 "Notes" = "Заметки";
 "Add notes…" = "Добавьте заметки…";
 "Recording View" = "Режим просмотра записи";
+"Heading Style" = "Стиль заголовка";
+"Heading %d" = "Заголовок %d";
+"Italic" = "Курсив";
+"Bold" = "Полужирный";
+"Underline" = "Подчёркнутый";
+"Bulleted List" = "Маркированный список";
+"Numbered List" = "Нумерованный список";
 "Try another language or check the captured audio." = "Выберите другой язык или проверьте записанное аудио.";
 "Unassigned" = "Не определён";
 "Use headphones for clearer speaker separation. Audio and transcripts stay on this Mac." = "Используйте наушники для более точного разделения участников. Аудио и расшифровки хранятся на этом Mac.";

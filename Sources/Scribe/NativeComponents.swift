@@ -45,14 +45,13 @@ struct RecordingSearchField: View {
     @Binding var text: String
     @Binding var focusRequest: Int
     let placeholder: String
-    var shortcutHint = "⌘K"
     var usesToolbarBackground = false
     @State private var isFocused = false
 
     var body: some View {
         HStack(spacing: 4) {
             NativeRecordingSearchField(text: $text, isFocused: $isFocused,
-                                       focusRequest: focusRequest, placeholder: placeholder, shortcutHint: shortcutHint)
+                                       focusRequest: focusRequest, placeholder: placeholder)
             Button {
                 text = ""
                 focusRequest += 1
@@ -88,7 +87,6 @@ private struct NativeRecordingSearchField: NSViewRepresentable {
     @Binding var isFocused: Bool
     let focusRequest: Int
     let placeholder: String
-    let shortcutHint: String
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text, isFocused: $isFocused, focusRequest: focusRequest)
@@ -118,7 +116,7 @@ private struct NativeRecordingSearchField: NSViewRepresentable {
         context.coordinator.isFocused = $isFocused
         if field.stringValue != text { field.stringValue = text }
         (field.cell as? NSSearchFieldCell)?.cancelButtonCell = nil
-        field.placeholderString = placeholder + " (\(shortcutHint))"
+        field.placeholderString = placeholder
         field.setAccessibilityLabel(placeholder)
         if context.coordinator.lastFocusRequest != focusRequest {
             context.coordinator.lastFocusRequest = focusRequest

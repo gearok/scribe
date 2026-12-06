@@ -50,6 +50,31 @@ struct RecordingDetailView: View {
             } else {
                 ToolbarItem(placement: .automatic) { Spacer() }
             }
+            if selectedTab == .notes && recording.status != .recording {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    NotesHeadingMenu(controller: notesController)
+                    NotesFormattingButton(controller: notesController, format: .italic)
+                    NotesFormattingButton(controller: notesController, format: .bold)
+                    NotesFormattingButton(controller: notesController, format: .underline)
+                }
+                if #available(macOS 26, *) {
+                    ToolbarItem(id: "notes-formatting-separator", placement: .primaryAction) {
+                        HStack(spacing: 0) { Divider() }.frame(width: 1, height: 20)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(id: "notes-formatting-separator", placement: .primaryAction) {
+                        HStack(spacing: 0) { Divider() }.frame(width: 1, height: 20)
+                    }
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    NotesFormattingButton(controller: notesController, format: .unorderedList)
+                    NotesFormattingButton(controller: notesController, format: .orderedList)
+                }
+                if #available(macOS 26, *) {
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(L10n.text("Speakers"), systemImage: "person.2") { model.showSpeakers = true }
                     .disabled(model.speakers.isEmpty).help(L10n.text("Manage Speakers"))
@@ -75,7 +100,7 @@ struct RecordingDetailView: View {
             }
             ToolbarItem(id: "transcript-search", placement: .primaryAction) {
                 RecordingSearchField(text: $model.transcriptSearch, focusRequest: $model.transcriptSearchFocusRequest,
-                                     placeholder: L10n.text("Search Transcript"), shortcutHint: "⌘F", usesToolbarBackground: true)
+                                     placeholder: L10n.text("Search Transcript"), usesToolbarBackground: true)
                     .frame(width: 260)
                     .disabled(model.segments.isEmpty)
             }
@@ -154,6 +179,7 @@ struct RecordingDetailView: View {
                     fontSize: model.transcriptTextSize,
                     documentId: "recording-notes-\(recording.id)",
                     parkingKey: "scribe-recording-notes",
+                    isFocused: $notesController.isFocused,
                     placeholder: notesController.placeholder(
                         L10n.text("Add notes…"),
                         fontSize: model.transcriptTextSize

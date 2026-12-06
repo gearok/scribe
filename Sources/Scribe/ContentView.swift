@@ -192,7 +192,7 @@ struct ContentView: View {
                 HStack(spacing: 16) {
                     Button(L10n.text("Start Recording"), systemImage: "mic") { model.showNewRecording = true }
                         .primaryActionStyle().disabled(model.isBusy || model.isDemo)
-                    Button(L10n.text("Import Audio or Video")) { model.importMedia() }
+                    Button(L10n.text("Import"), systemImage: "square.and.arrow.down") { model.importMedia() }
                         .disabled(model.isBusy || model.isDemo)
                 }
                 if model.isImporting { ProgressView(L10n.text("Importing media…")) }

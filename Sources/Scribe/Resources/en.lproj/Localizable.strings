@@ -160,6 +160,13 @@
 "Notes" = "Notes";
 "Add notes…" = "Add notes…";
 "Recording View" = "Recording View";
+"Heading Style" = "Heading Style";
+"Heading %d" = "Heading %d";
+"Italic" = "Italic";
+"Bold" = "Bold";
+"Underline" = "Underline";
+"Bulleted List" = "Bulleted List";
+"Numbered List" = "Numbered List";
 "Try another language or check the captured audio." = "Try another language or check the captured audio.";
 "Unassigned" = "Unassigned";
 "Use headphones for clearer speaker separation. Audio and transcripts stay on this Mac." = "Use headphones for clearer speaker separation. Audio and transcripts stay on this Mac.";
